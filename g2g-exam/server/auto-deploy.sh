@@ -24,26 +24,42 @@ exec 9>"$LOCK_FILE"
 flock -n 9 || exit 0
 
 cd "$REPO_ROOT"
-git fetch --quiet origin "$BRANCH"
-target="$(git rev-parse "origin/$BRANCH")"
+GIT_TERMINAL_PROMPT=0 git fetch --quiet origin "$BRANCH"
+target="$(git rev-parse "FETCH_HEAD^{commit}")"
 deployed="$(cat "$DEPLOYED_FILE" 2>/dev/null || true)"
 
-# Only skip when we know this exact commit was successfully deployed. The old
-# implementation compared the checkout HEAD; a failed build advanced HEAD and
-# then prevented every later retry of that same commit.
+compose(){ docker compose -f "$COMPOSE_FILE" "$@"; }
+live_version(){ compose exec -T app node -e 'fetch("http://127.0.0.1:8080/api/version",{signal:AbortSignal.timeout(5000)}).then(r=>r.json()).then(x=>console.log(x.version))' 2>/dev/null || true; }
+record(){
+  printf '%s\n' "$target" >"$DEPLOYED_FILE.tmp"
+  mv "$DEPLOYED_FILE.tmp" "$DEPLOYED_FILE"
+  date +%s >"$STATE_DIR/checked-at"
+}
+verify(){
+  compose exec -T app node /app/scripts/verify-release.mjs http://127.0.0.1:8080 "$1" >/dev/null 2>&1
+}
+# A recorded revision alone does not prove the running app still matches.
 if [ -n "$deployed" ] && [ "$deployed" = "$target" ]; then
-  exit 0
-fi
-
-# If both commits are known and G2G itself did not change, advance the recorded
-# deployed revision without rebuilding the app.
-if [ -n "$deployed" ] && git cat-file -e "$deployed^{commit}" 2>/dev/null; then
-  if git diff --quiet "$deployed" "$target" -- g2g-exam/; then
-    log "repo advanced $(short "$deployed") -> $(short "$target"); no g2g-exam changes"
-    git reset --hard "$target" >/dev/null
-    printf '%s\n' "$target" >"$DEPLOYED_FILE"
-    exit 0
+  last="$(cat "$STATE_DIR/checked-at" 2>/dev/null || echo 0)"
+  case "$last" in ''|*[!0-9]*) last=0;; esac
+  age=$(( $(date +%s) - last ))
+  if [ "$age" -ge 0 ] && [ "$age" -lt 300 ]; then exit 0; fi
+  expected="$(git show "$target:g2g-exam/src/release.js" | cut -s -d "'" -f2 | tail -1)"
+  cd "$APP_DIR"
+  if verify "$expected"; then record; exit 0; fi
+  # Never rebuild a healthy version just because PostgreSQL is temporarily down.
+  running="$(live_version)"
+  if [ -z "$running" ] || [ "$running" = "$expected" ]; then
+    log "health probe failed without confirmed version drift; check app and postgres"
+    exit 1
   fi
+  log "version drift: expected $expected; rebuilding"
+  cd "$REPO_ROOT"
+elif [ -n "$deployed" ] && git cat-file -e "$deployed^{commit}" 2>/dev/null &&
+     git diff --quiet "$deployed" "$target" -- g2g-exam/; then
+  git reset --hard "$target" >/dev/null
+  record
+  exit 0
 fi
 
 log "deploying G2G ${deployed:+$(short "$deployed") -> }$(short "$target")"
@@ -79,24 +95,48 @@ if [ -n "$postgres_id" ] && [ ! -s "$cutover_backup" ]; then
   log "database backup saved before Google/server cutover"
 fi
 
-if ! docker compose -f "$COMPOSE_FILE" up -d --build app; then
-  log "docker build/start FAILED at $(short "$target"); will retry next timer run"
+# Build separately so a compilation/network failure leaves the live app untouched.
+previous="$(compose ps -q app)"
+rollback_image=''
+if [ -n "$previous" ]; then
+  rollback_image="$(docker inspect --format '{{.Image}}' "$previous")"
+  previous_version="$(live_version)"
+  docker image tag "$rollback_image" "g2g-exam-rollback:last-good"
+  rollback_image="g2g-exam-rollback:last-good"
+fi
+if ! compose build app; then
+  log "build FAILED at $(short "$target"); current app unchanged"
   exit 1
 fi
+if [ -z "$postgres_id" ]; then
+  log "postgres is not running; refusing to replace app"
+  exit 1
+fi
+if compose up -d --no-deps --no-build app; then
+  i=0
+  while [ "$i" -lt 20 ]; do
+    if verify "$expected_version"; then
+      record
+      log "deploy healthy at $(short "$target")"
+      exit 0
+    fi
+    i=$((i+1))
+    sleep 1
+  done
+fi
 
-# Use the shared bounded probe, comparing to the CHECKOUT version rather than
-# the running container's source (which could still belong to the old release).
-# HTTP 200 alone is not sufficient. Failed probes never advance deployed-sha.
-i=0
-while [ "$i" -lt 20 ]; do
-  if docker compose -f "$COMPOSE_FILE" exec -T app node /app/scripts/verify-release.mjs http://127.0.0.1:8080 "$expected_version" >/dev/null 2>&1; then
-    printf '%s\n' "$target" >"$DEPLOYED_FILE"
-    log "deploy healthy at $(short "$target")"
-    exit 0
+log "release FAILED at $(short "$target"); keeping last verified revision"
+if [ -n "$rollback_image" ] && [ -n "$previous_version" ]; then
+  # Override the image only. Keep project, network, ports, env and volumes.
+  if printf 'services:\n  app:\n    image: "%s"\n' "$rollback_image" |
+    compose -f - up -d --no-build --no-deps --pull never app; then
+    i=0
+    while [ "$i" -lt 20 ]; do
+      if verify "$previous_version"; then log "previous app restored: $previous_version"; exit 1; fi
+      i=$((i+1))
+      sleep 1
+    done
   fi
-  i=$((i+1))
-  sleep 1
-done
-
-log "deploy health check FAILED at $(short "$target"); will retry next timer run"
+  log "rollback health unconfirmed; inspect app logs"
+fi
 exit 1

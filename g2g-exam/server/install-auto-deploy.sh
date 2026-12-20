@@ -45,7 +45,7 @@ Description=Check GitHub frequently for G2G Exam updates
 
 [Timer]
 OnBootSec=10s
-OnUnitInactiveSec=20s
+OnUnitInactiveSec=10s
 AccuracySec=1s
 Persistent=true
 Unit=g2g-auto-deploy.service
@@ -61,6 +61,6 @@ systemctl restart g2g-auto-deploy.timer
 echo "Installed G2G auto-deploy."
 echo "Repo: $REPO_ROOT"
 echo "App:  $APP_DIR"
-echo "Poll: about every 20 seconds"
+echo "Poll: about every 10 seconds"
 echo
 systemctl status g2g-auto-deploy.timer --no-pager -l || true

@@ -59,3 +59,9 @@ real student results. Existing UI rules remain in `docs/UI_STYLE.md`.
 - `server/src/portal-auth.js` nhận mã một lần qua trình duyệt và đổi mã trực tiếp với Portal bằng PKCE. Cookie ký của Exam có thời hạn tối đa 8 giờ. Mỗi lần xác thực phiên này cần cả phiên SQL Exam và quyền hiện tại trên Portal. Đăng nhập Google độc lập.
 - Khớp Google theo subject đã xác minh và email. Tài khoản cũ giữ vai trò, master cần là chủ Portal. Chặn tài khoản bị khóa hoặc trùng email chưa xác minh. Khi chưa có, tạo giáo viên theo ID nhân sự Portal. Không tự nâng quyền tài khoản học viên.
 - Kiểm thử trong `tests/performance-http.integration.mjs` với Portal giả. Khi cần dừng, trả liên kết Portal về trang chủ Exam và tắt endpoint cấp mã trước khi rollback Exam.
+
+## Cập nhật Exam trên VPS
+
+- Timer g2g-auto-deploy chạy script từ checkout. Bản cài mới kiểm tra mỗi 10 giây. Timer đã cài giữ nguyên lịch. Dùng FETCH_HEAD của lần fetch thành công và khóa chống chạy chồng.
+- Script dựng image trước khi đổi app, giữ image trước bằng tag g2g-exam-rollback:last-good và kiểm tra health/version từ trong container. Nếu bước khởi động hoặc xác minh thất bại, script thử khởi động lại image trước với cấu hình Compose hiện tại. Không hoàn tác schema hoặc dữ liệu. Quá trình thay container có thể ngắt kết nối ngắn.
+- Khi SHA trùng, mỗi 5 phút đối chiếu phiên bản đang chạy. Nếu phiên bản khác thì dựng lại. Nếu không đọc được phiên bản, kiểm tra nhật ký g2g-auto-deploy.service và trạng thái app/postgres. Không tự khởi động lại dịch vụ dùng chung.

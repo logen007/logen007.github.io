@@ -256,7 +256,7 @@ await test('Opaque sessions reject legacy IDs, forged tokens, expiry and retaine
 
 await test('Cutover backs up before app deployment and performs no browser import',()=>{
   const deploy=read('server/auto-deploy.sh');
-  assert.ok(deploy.indexOf('pg_dump -U g2g g2g_exam')<deploy.indexOf('up -d --build app'));
+  assert.ok(deploy.includes('pg_dump -U g2g g2g_exam')&&deploy.indexOf('pg_dump -U g2g g2g_exam')<deploy.indexOf('compose up -d --no-deps --no-build app'));
   assert.match(deploy,/backup FAILED; refusing cutover/);
   assert.match(deploy,/umask 077/);
   assert.match(deploy,/gzip -t/);
