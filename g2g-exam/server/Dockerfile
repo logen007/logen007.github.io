@@ -1,7 +1,7 @@
-FROM node:22-alpine AS web-build
+FROM node:22-alpine3.22 AS web-build
 WORKDIR /build
 COPY package.json package-lock.json ./
-RUN npm ci
+RUN --mount=type=cache,target=/root/.npm npm ci
 COPY scripts /build/scripts
 COPY src /build/src
 COPY specs /build/specs
@@ -11,12 +11,12 @@ COPY privacy.html terms.html legal.css /build/
 COPY server/runtime /build/server/runtime
 RUN npm run build:web
 
-FROM node:22-alpine
+FROM node:22-alpine3.22
 
 RUN apk add --no-cache postgresql16-client python3 tar
 WORKDIR /app/server
 COPY server/package.json server/package-lock.json ./
-RUN npm ci --omit=dev
+RUN --mount=type=cache,target=/root/.npm npm ci --omit=dev
 
 WORKDIR /app
 COPY package.json /app/package.json

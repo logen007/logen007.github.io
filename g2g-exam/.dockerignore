@@ -3,3 +3,8 @@ server/node_modules
 .git
 .github
 *.log
+
+.env
+**/.env*
+node_modules
+.web-build

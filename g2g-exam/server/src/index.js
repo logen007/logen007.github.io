@@ -105,12 +105,8 @@ registerPortalAuth(app,{cookieOpts,sessionHash});
 registerCourseRoutes(app,{service:createCourseService({query,withTx,uid,audit}),userFor:requireUser});
 await registerBackupGoogleRoutes(app);
 registerSpeakingLabRoutes(app);
-startSpeakingLabWorker(app);
 registerSpeakingArchiveRoutes(app);
-startSpeakingArchiveWorker(app);
 registerSpeakingExamRoutes(app);
-startSpeakingExamWorker(app);
-startSpeakingExamArchiveWorker(app);
 app.get('/api/backup/files/:id/download',async(request,reply)=>{const file=await downloadBackupFile(await requireRole(request,'master'),request.params.id);reply.header('Content-Type','application/octet-stream').header('Content-Disposition',`attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`);return reply.send(file.body);});
 
 app.get('/api/health',async()=>{let db=true;try{await pool.query('SELECT 1');}catch{db=false;}return {ok:db,backend:'vps',database:db,time:new Date().toISOString()};});
@@ -212,19 +208,42 @@ registerSafeErrorHandler(app);
 app.setNotFoundHandler((request,reply)=>{if(request.url.startsWith('/api/'))return reply.code(404).send({error:'API không tồn tại.'});if(/^\/(assets|src|specs)\//.test(request.url))return reply.code(404).send({error:'Tài nguyên không tồn tại.'});return reply.sendFile('vi.html');});
 
 const {startMonitorHistory}=await import('./monitor-history.js');
-const stopMonitorHistory=startMonitorHistory(app.log);
+// Only the serving slot owns background jobs. Register Fastify hooks before listen.
+const cleanups=[];
+const workerHost={log:app.log,addHook(name,cleanup){
+  if(name!=='onClose')throw Error('Unsupported worker hook');
+  cleanups.push(cleanup);
+}};
+function activateWorkers(){
+  startSpeakingLabWorker(workerHost);
+  startSpeakingArchiveWorker(workerHost);
+  startSpeakingExamWorker(workerHost);
+  startSpeakingExamArchiveWorker(workerHost);
+  cleanups.push(startMonitorHistory(app.log),startBackupScheduler(),
+    startMediaGarbageCollector({uploadDir,logger:app.log}),startTrashGarbageCollector({uploadDir,logger:app.log}),
+    startWritingAiWorker({logger:app.log}),startResultEmailWorker(app.log));
+  let expiryBusy=false;
+  const expiryTimer=setInterval(async()=>{if(expiryBusy)return;expiryBusy=true;try{await submitExpiredAttempts();}catch(error){reportSafeError(app.log,error,'attempt_expiry');}finally{expiryBusy=false;}},5000);
+  expiryTimer.unref();
+  cleanups.push(()=>clearInterval(expiryTimer));
+}
+let activation;
+app.addHook('onClose',async()=>{
+  clearInterval(activation);
+  r2Media?.stop();
+  for(const cleanup of cleanups)await cleanup();
+});
 const port=Number(process.env.PORT||8080);
-app.addHook('onClose',async()=>{stopMonitorHistory();r2Media?.stop();stopMediaGc();stopTrashGc();stopWritingAi();stopResultEmails();clearInterval(expiryTimer);});
-const stopBackupScheduler=startBackupScheduler();
-app.addHook('onClose',async()=>stopBackupScheduler());
 await app.listen({host:'0.0.0.0',port});
-const stopMediaGc=startMediaGarbageCollector({uploadDir,logger:app.log});
-const stopTrashGc=startTrashGarbageCollector({uploadDir,logger:app.log});
-const stopWritingAi=startWritingAiWorker({logger:app.log});
-const stopResultEmails=startResultEmailWorker(app.log);
-let expiryBusy=false;
-const expiryTimer=setInterval(async()=>{if(expiryBusy)return;expiryBusy=true;try{await submitExpiredAttempts();}catch(error){reportSafeError(app.log,error,'attempt_expiry');}finally{expiryBusy=false;}},5000);
-expiryTimer.unref();
+if(process.env.EXAM_WAIT_FOR_ACTIVATION==='1'){
+  const {existsSync,writeFileSync}=await import('node:fs');
+  activation=setInterval(()=>{
+    if(!existsSync('/tmp/exam-active'))return;
+    clearInterval(activation);
+    activateWorkers();
+    writeFileSync('/tmp/exam-ready','1');
+  },250);
+}else activateWorkers();
 export {app};
 const stop=async()=>{try{await app.close();await pool.end();}finally{process.exit(0);}};
 process.on('SIGTERM',stop);process.on('SIGINT',stop);
