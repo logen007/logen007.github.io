@@ -23,7 +23,7 @@ export async function sendStudents(entries){
     method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({code,payload}),
     redirect:'error',signal:AbortSignal.timeout(8000),
   });
-  const accepted=response.ok&&(await response.json()).accepted;
+  const {accepted,studentId}=response.ok?await response.json():{};
   if(!Array.isArray(accepted)||accepted.length!==entries.length||accepted.some(v=>typeof v!=='boolean'))throw Error('Portal unavailable');
-  return accepted;
+  return {accepted,studentId};
 }

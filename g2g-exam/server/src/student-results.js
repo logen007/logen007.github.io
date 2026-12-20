@@ -1,5 +1,5 @@
 import {query} from './db.js';
-import {digest,gmail,validGmail,sendStudents} from './student-bridge.js';
+import {digest,sendStudents} from './student-bridge.js';
 
 // Scan only published revisions. Only transport failures retry the same revision.
 const pending=`WITH grades AS (
@@ -12,11 +12,12 @@ const pending=`WITH grades AS (
   FROM speaking_exam_sessions s JOIN speaking_exam_members m ON m.session_id=s.id
   WHERE s.data->'reviews'->m.student_id->>'publishedAt' IS NOT NULL
 ), eligible AS (
-  SELECT g.*,u.email,(extract(epoch FROM g.updated_at)*1000000)::bigint AS version
+  SELECT g.*,l.student_id AS portal_id,(extract(epoch FROM g.updated_at)*1000000)::bigint AS version
   FROM grades g JOIN users u ON u.id=g.student_id
-  WHERE u.role='student' AND lower(trim(u.email)) LIKE '%@gmail.com'
+  JOIN portal_student_links l ON l.user_id=g.student_id
+  WHERE u.role='student'
 )
-SELECT e.key,e.email,e.version::text,e.attempt_no,e.title,e.updated_at,
+SELECT e.key,e.portal_id,e.version::text,e.attempt_no,e.title,e.updated_at,
   e.marks->>'publishedAt' AS published,e.marks->'totalScore' AS score,e.marks->'total' AS oral,
   e.marks->'maxScore' AS maximum,e.marks->'resultSummary'->'skills' AS skills,
   e.marks->>'result' AS outcome,e.marks->'sectionScores' AS sections,e.marks->'manualScores' AS manual,
@@ -27,9 +28,9 @@ ORDER BY e.updated_at,e.key LIMIT 25`;
 
 const labels={reading:'Đọc',writing:'Viết',listening:'Nghe',speaking:'Nói'};
 export function resultEntry(row){
-  const email=gmail(row.email),oral=row.attempt_no==null;
+  const oral=row.attempt_no==null;
   const score=oral?row.oral:row.score;
-  if(!validGmail(email)||!Number.isFinite(score))return null;
+  if(!row.portal_id||!Number.isFinite(score))return null;
   const title=String(row.title||'Bài thi').slice(0,180);
   const header=oral?'Nói · '+title:title+' · Lần '+row.attempt_no;
   const total=String(score)+(oral&&row.maximum?'/'+row.maximum:'');
@@ -42,7 +43,7 @@ export function resultEntry(row){
   }
   const content=[header,['Tổng điểm '+total,row.outcome].filter(Boolean).join(' · '),details.join(' · ')].filter(Boolean).join('\n').slice(0,900);
   const at=new Date(row.published||row.updated_at);
-  return {email,result:{id:digest(row.key),version:row.version,at:(Number.isFinite(at.getTime())?at:new Date(row.updated_at)).toISOString(),content}};
+  return {studentId:row.portal_id,result:{id:digest(row.key),version:row.version,at:(Number.isFinite(at.getTime())?at:new Date(row.updated_at)).toISOString(),content}};
 }
 
 export async function syncResults(){
@@ -50,7 +51,7 @@ export async function syncResults(){
   const {rows}=await query(pending);
   const entries=rows.map(resultEntry);
   const batch=entries.filter(Boolean);
-  const accepted=batch.length?await sendStudents(batch):[];
+  const accepted=batch.length?(await sendStudents(batch)).accepted:[];
   for(const [i,row] of rows.entries()){
     const ok=entries[i]&&accepted.shift();
     await query(`INSERT INTO portal_result_receipts(source_key,revision,failure,retry_at)
