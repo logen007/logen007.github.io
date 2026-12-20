@@ -1,3 +1,4 @@
+import {assertPortalStudent} from './student-eligibility.js';
 import crypto from 'node:crypto';
 import {appError,withTx} from './db.js';
 import {normalizeEmail,isPrimaryMasterEmail} from './roles.js';
@@ -68,6 +69,7 @@ export function registerPortalAuth(app,{cookieOpts,sessionHash}){
     const token='portal.'+p.ticket;
     const role=await withTx(async client=>{
       const user=await resolveAccount(client,p);
+      if(user.role==='student')await assertPortalStudent(user.email,true);
       await client.query(`INSERT INTO auth_sessions(token_hash,user_id,expires_at)
         VALUES($1,$2,now()+interval '8 hours')`,[sessionHash(token),user.id]);
       return user.role;

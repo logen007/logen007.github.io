@@ -1,3 +1,4 @@
+import {assertPortalStudent} from './student-eligibility.js';
 import {validatePortalSession} from './portal-auth.js';
 import crypto from 'node:crypto';
 import {OAuth2Client} from 'google-auth-library';
@@ -22,6 +23,7 @@ async function sessionUser(request){
   const result=await query(`SELECT u.id,u.email,u.role,u.active,u.data FROM auth_sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.expires_at>now() AND u.active=true`,[sessionHash(token)]);
   if(!result.rowCount)return null;const x=result.rows[0];
   if(token.startsWith('portal.')&&!await validatePortalSession(token,x))return null;
+  if(x.role==='student')await assertPortalStudent(x.email);
   return {...(x.data||{}),id:x.id,email:x.email,role:x.role,active:x.active};
 }
 export async function currentUser(request){
@@ -41,6 +43,7 @@ async function finishGoogleLogin(p,reply){
     const existing=await userById(id),master=isPrimaryMasterEmail(email),preapprovedTeacher=teacherEmails.has(email);
     if(existing?.active===false)throw appError(403,'Tài khoản đã bị vô hiệu hóa.');
     const role=master||existing?.role==='master'?'master':preapprovedTeacher?'teacher':existing?.role||'student';
+    if(role==='student')await assertPortalStudent(email,true);
     if(!existing){
       if(settings.auth.allowNewStudents===false&&!master&&!preapprovedTeacher)throw appError(403,'Hệ thống hiện không nhận thêm tài khoản học viên mới.');
       const domain=String(settings.auth.allowedDomain||'').toLowerCase();

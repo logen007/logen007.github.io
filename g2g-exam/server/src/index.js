@@ -1,3 +1,5 @@
+import {registerStudentProof} from './student-bridge.js';
+import {startStudentResults} from './student-results.js';
 import path from 'node:path';
 import fs from 'node:fs/promises';
 import {createWriteStream} from 'node:fs';
@@ -102,6 +104,7 @@ await app.register(fastifyStatic,{root:assetDir,prefix:'/assets/',decorateReply:
 await app.register(fastifyStatic,{root:publicDir,prefix:'/',index:['index.html'],preCompressed:true});
 await registerAuthRoutes(app);
 registerPortalAuth(app,{cookieOpts,sessionHash});
+registerStudentProof(app);
 registerCourseRoutes(app,{service:createCourseService({query,withTx,uid,audit}),userFor:requireUser});
 await registerBackupGoogleRoutes(app);
 registerSpeakingLabRoutes(app);
@@ -215,6 +218,7 @@ const workerHost={log:app.log,addHook(name,cleanup){
   cleanups.push(cleanup);
 }};
 function activateWorkers(){
+  if(process.env.NODE_ENV==='production')cleanups.push(startStudentResults(app.log));
   startSpeakingLabWorker(workerHost);
   startSpeakingArchiveWorker(workerHost);
   startSpeakingExamWorker(workerHost);
