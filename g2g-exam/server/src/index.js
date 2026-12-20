@@ -15,7 +15,8 @@ import {initDb,getSettings,getDataRevision,appError,pool,withTx,query,uid,audit}
 import {createCourseService} from './course-service.js';
 import {registerCourseRoutes} from './course-routes.js';
 import {createStateCache} from './state-cache.js';
-import {registerAuthRoutes,currentUser,requireUser,requireRole} from './auth.js';
+import {registerPortalAuth} from './portal-auth.js';
+import {cookieOpts,sessionHash,registerAuthRoutes,currentUser,requireUser,requireRole} from './auth.js';
 import {loadState,commitOperations} from './state.js';
 import {loadExamCatalog} from './exam-catalog.js';
 import {loadAttemptSync} from './attempt-sync.js';
@@ -100,6 +101,7 @@ try{await fs.cp(path.join(publicDir,'assets'),assetDir,{recursive:true});}catch(
 await app.register(fastifyStatic,{root:assetDir,prefix:'/assets/',decorateReply:false,preCompressed:true});
 await app.register(fastifyStatic,{root:publicDir,prefix:'/',index:['index.html'],preCompressed:true});
 await registerAuthRoutes(app);
+registerPortalAuth(app,{cookieOpts,sessionHash});
 registerCourseRoutes(app,{service:createCourseService({query,withTx,uid,audit}),userFor:requireUser});
 await registerBackupGoogleRoutes(app);
 registerSpeakingLabRoutes(app);
