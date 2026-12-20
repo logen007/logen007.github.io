@@ -98,7 +98,7 @@ function authHarness({existing=null,payload=null,master=false}={}){
   const routes=new Map(),writes=[],cookies=[];let exchanges=0,account=existing;const sessions=new Map();
   const appError=(code,text)=>Object.assign(new Error(text),{statusCode:code});
   const context={crypto,URL,process:{env:{NODE_ENV:'production',PUBLIC_URL:'https://exam.g2gcareer.com',GOOGLE_CLIENT_ID:'test-id',GOOGLE_CLIENT_SECRET:'test-secret'}},
-    loginReturnPath,appError,externalClassId:async()=>'class-extend',now:()=>new Date().toISOString(),normalizeEmail:x=>x.trim().toLowerCase(),isPrimaryMasterEmail:()=>master,
+    assertPortalStudent:async()=>{},loginReturnPath,appError,externalClassId:async()=>'class-extend',now:()=>new Date().toISOString(),normalizeEmail:x=>x.trim().toLowerCase(),isPrimaryMasterEmail:()=>master,
     getSettings:async()=>({auth:{googleLoginEnabled:true,allowNewStudents:true,teacherEmails:[]}}),
     query:async(sql,args)=>{
       if(sql.startsWith('SELECT')&&sql.includes('FROM auth_sessions')){const session=sessions.get(args[0]);return {rowCount:session&&session.userId===account?.id&&session.expires>Date.now()&&account?.active?1:0,rows:session&&session.userId===account?.id&&session.expires>Date.now()&&account?.active?[account]:[]};}
@@ -264,3 +264,18 @@ await test('Cutover backs up before app deployment and performs no browser impor
 });
 
 console.log(`\n${passed} production login/persistence tests passed.`);
+
+await test('Unmatched students cannot create or resume an Exam session',async()=>{
+  const deny=async()=>{throw Error('Portal denied');};
+  const h=authHarness();await h.registered;
+  h.context.assertPortalStudent=deny;
+  const login=h.routes.get('/api/auth/google/callback');
+  await assert.rejects(login(h.request,h.reply),/Portal denied/);
+  assert.equal(h.writes.length,0);
+  assert.equal(h.sessions.size,0);
+  h.context.assertPortalStudent=async()=>{};
+  await login(h.request,h.reply);
+  h.request.cookies.g2g_session=h.cookies.find(c=>c.name==='g2g_session').value;
+  h.context.assertPortalStudent=deny;
+  await assert.rejects(h.context.currentUser(h.request),/Portal denied/);
+});

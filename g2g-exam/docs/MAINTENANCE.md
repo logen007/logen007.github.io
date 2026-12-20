@@ -9,6 +9,7 @@ Keep UI changes separate from grading, transport and persistence changes.
 | Skill totals / pass conditions | `src/domain/gradebook.js`, `result-summary.js` |
 | Published result projection / answer-key visibility | `src/domain/attempt-review.js` |
 | Result loading in browser or local preview | `src/controllers/student-review.js` |
+| Portal Gmail access and published scores | `server/src/student-eligibility.js`, `student-bridge.js`, `student-results.js`. Deploy Portal 1.2.348 first. The two HTTPS origins must reach each other for one-use payload verification. Student login fails closed. Existing approvals last 30 seconds. Results retry every minute, unmatched Gmail every 15 minutes. |
 | Result authorization and database reads | `server/src/actions/attempt-review.js` |
 | Result rendering, tabs and sharing | `src/views/attempt-result.js` |
 | Upload file type/name and safe inline media | `server/src/media-upload-policy.js`, upload owner `index.js`, delivery `media-routes.js` |

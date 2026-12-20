@@ -370,3 +370,14 @@ CREATE TABLE IF NOT EXISTS monitor_samples (
   r2_bytes bigint,
   r2_error boolean NOT NULL DEFAULT false
 );
+
+CREATE TABLE IF NOT EXISTS portal_student_proofs (
+  digest text PRIMARY KEY,
+  payload_hash text NOT NULL,
+  expires_at timestamptz NOT NULL
+);
+CREATE TABLE IF NOT EXISTS portal_result_receipts (
+  source_key text PRIMARY KEY,
+  revision bigint NOT NULL,
+  retry_at timestamptz
+);

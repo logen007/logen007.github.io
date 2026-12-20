@@ -59,6 +59,7 @@ globalThis.__testFastify=options=>{
   return app;
 };
 const hook=registerHooks({resolve(specifier,context,next){
+  if(specifier==='./student-eligibility.js')return {shortCircuit:true,url:'data:text/javascript,export async function assertPortalStudent(){}'};
   if(specifier.endsWith('/db.js')||specifier==='./db.js'||specifier==='../db.js')return {shortCircuit:true,url:'data:text/javascript,export const {query,withTx,getSettings,getDataRevision,audit,initDb,now,uid,appError}=globalThis.__httpDb; export const pool={query,end:async()=>{},connect:async()=>({query:(sql,args)=>sql==="SELECT pg_advisory_xact_lock(182733,2)"?Promise.resolve({rows:[]}):query(sql,args),release(){}})};'};
   if(specifier==='fastify')return {shortCircuit:true,url:'data:text/javascript,export default globalThis.__testFastify;'};
   if(specifier==='nodemailer')return {shortCircuit:true,url:'data:text/javascript,export default {createTransport(){throw Error("External mail forbidden")}};'};
@@ -102,6 +103,36 @@ try{
   await query("INSERT INTO attempts(id,student_id,exam_id,status,attempt_no,public_data,private_data) SELECT 'a'||i,'s'||i,'e','in_progress',1,jsonb_build_object('studentId','s'||i,'examId','e','status','in_progress','answers',jsonb_build_object('q',0),'startedAt',$1::text,'examDeadlineMs',$2::numeric),$3 FROM generate_series(0,199) i",[new Date().toISOString(),deadline,JSON.stringify({examSnapshot:{...exam,questionSnapshot:[question]}})]);
   for(const row of (await query('SELECT id FROM users')).rows)await seedSession(row.id);
   ({app}=await import('../server/src/index.js'));
+  {
+    const {syncResults,resultEntry}=await import('../server/src/student-results.js');
+    const {digest}=await import('../server/src/student-bridge.js');
+    const original=globalThis.fetch,received=[];
+    globalThis.fetch=async(url,opts)=>{
+      assert.equal(url,'https://portal.g2gcareer.com/api/v1/exam-students/sync');
+      const {code,payload}=JSON.parse(opts.body);
+      const verify=async hash=>(await app.inject({method:'POST',url:'/api/portal-students/verify',payload:{code,hash}})).json().verified;
+      assert.equal(await verify(digest('changed')),false);
+      assert.equal(await verify(digest(payload)),true);
+      assert.equal(await verify(digest(payload)),false);
+      received.push(...JSON.parse(payload));
+      return Response.json({accepted:[true]});
+    };
+    try{
+      await query("UPDATE users SET email='fixture@gmail.com' WHERE id='s1'");
+      await query("INSERT INTO attempts(id,student_id,exam_id,status,attempt_no,public_data) VALUES('grade','s1','e','published',2,$1)",[JSON.stringify({examTitle:'Fixture',totalScore:0,answers:{private:true}})]);
+      assert.equal(await syncResults(),1);
+      assert.equal(await syncResults(),0);
+      assert.match(received[0].result.content,/Tổng điểm 0/);
+      assert.ok(!JSON.stringify(received).includes('private'));
+      await query("UPDATE attempts SET public_data=jsonb_set(public_data,'{totalScore}','9'),updated_at=updated_at+interval '1 second' WHERE id='grade'");
+      assert.equal(await syncResults(),1);
+      assert.equal(received[0].result.id,received[1].result.id);
+      assert.match(received[1].result.content,/Tổng điểm 9/);
+      assert.match(resultEntry({email:'fixture@gmail.com',key:'oral',oral:8,maximum:10,updated_at:new Date()}).result.content,/8\/10/);
+      await query("DELETE FROM attempts WHERE id='grade'");
+      await query("UPDATE users SET email='s1@example.test' WHERE id='s1'");
+    }finally{globalThis.fetch=original;}
+  }
   // Exercise real signed-cookie verification and SQL expiry/revocation without Google.
   await query("INSERT INTO users(id,email,role,data) VALUES('session-user','session@example.test','student','{}')");
   const sessionHeaders={cookie:cookie('session-user')};
