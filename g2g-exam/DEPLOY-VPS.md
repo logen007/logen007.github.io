@@ -122,3 +122,20 @@ Trước mỗi lần cập nhật nên backup database. Không thay đổi conta
 8. Kiểm tra email kết quả và retry khi SMTP lỗi.
 9. Kiểm tra thi lại, bỏ lượt, maintenance mode.
 10. Test mobile + desktop và backup DB + audio trước khi mở rộng người dùng.
+
+### Exam 2.3.9 · Dedicated Nginx deployment
+
+The active host uses server/rolling-deploy.sh with Bash via the existing shared
+maintenance lock and G2G_COMPOSE_FILE pointing to the private absolute compose.json.
+Use a systemd timer with OnUnitInactiveSec=10s and AccuracySec=1s. Do not run
+the legacy main watcher at the same time. Install only after exam-release exists.
+GitHub promotes tested main commits after the application, dependency and Docker
+jobs succeed. The watcher fast-forwards a clean checkout, alternates loopback
+ports 8787 and 8788, and checks database, version and HTTPS routing. The inactive
+slot loads the same persistent mounts. Scheduled jobs wait for the old app to stop.
+Keep schema changes backward compatible during overlap. Never revert live data
+on a failed app release. Before changes preserve site, units and compose privately.
+For manual recovery pause the timer, start the previous stopped Exam container,
+verify its health, restore before.nginx from the deployment state directory,
+validate and gracefully reload Nginx, verify HTTPS and stop the failed slot.
+Keep the old image and before.dump private. The timer retries a failed release.
