@@ -171,8 +171,8 @@ try{
       assert.equal(url,'https://portal.g2gcareer.com/api/v1/auth/exam/validate');
       return Response.json(identity,{status:valid?200:403});
     };
-    const login=async()=>{
-      const start=await app.inject('/api/auth/portal');
+    const login=async(suffix='')=>{
+      const start=await app.inject('/api/auth/portal'+suffix);
       challenge=new URL(start.headers.location).searchParams.get('challenge');
       const proof=start.cookies.find(c=>c.name==='__Host-g2g_exam_pkce');
       assert.ok(proof.secure&&proof.httpOnly);

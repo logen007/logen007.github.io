@@ -50,11 +50,32 @@ async function resolveAccount(client,p){
   return result.rows[0];
 }
 
+const resultKey=value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
+async function resultDestination(role,key,client){
+  const home=homeForRole(role);
+  if(!key)return home;
+  if(role==='student')throw denied();
+  // Resolve only a known receipt after SSO. Existing detail routes enforce grading permissions.
+  const {rows}=await client.query(`SELECT source_key FROM portal_result_receipts
+    WHERE encode(sha256(convert_to(source_key,'UTF8')),'hex')=$1 LIMIT 1`,[key]);
+  const source=rows[0]?.source_key||'';
+  if(source.startsWith('attempt:')){
+    if(role!=='teacher')throw appError(403,'Cần tài khoản giáo viên Exam để xem bài làm.');
+    return home+'?'+new URLSearchParams({view:'grading',attempt:source.slice(8)});
+  }
+  if(source.startsWith('speaking:')){
+    return home+'?'+new URLSearchParams({view:'speaking-exams','speaking-page':'grade','speaking-session':source.split(':')[1]});
+  }
+  throw appError(404,'Không tìm thấy lượt thi.');
+}
+
 export function registerPortalAuth(app,{cookieOpts,sessionHash}){
   app.get('/api/auth/portal',async(request,reply)=>{
     const verifier=crypto.randomBytes(32).toString('base64url');
     const challenge=crypto.createHash('sha256').update(verifier).digest('base64url');
-    reply.setCookie(verifierCookie,verifier,{...proofOptions,maxAge:180});
+    const key=request.query.result;
+    if(key!==undefined&&!resultKey(key))throw denied();
+    reply.setCookie(verifierCookie,key?verifier+'.'+key:verifier,{...proofOptions,maxAge:180});
     reply.header('Cache-Control','no-store').header('Referrer-Policy','no-referrer');
     return reply.redirect(portal+'authorize?challenge='+challenge);
   });
@@ -63,20 +84,22 @@ export function registerPortalAuth(app,{cookieOpts,sessionHash}){
     const proof=request.unsignCookie(request.cookies[verifierCookie]||'');
     reply.clearCookie(verifierCookie,{path:'/',secure:true});
     const code=request.query.code;
-    if(!proof.valid||!opaque(proof.value)||!opaque(code))throw denied();
-    const p=await portalRequest('exchange',{code,verifier:proof.value});
+    const [verifier,key]=String(proof.value||'').split('.');
+    if(!proof.valid||!opaque(verifier)||!opaque(code)||(key!==undefined&&!resultKey(key)))throw denied();
+    const p=await portalRequest('exchange',{code,verifier});
     if(!p||!opaque(p.ticket))throw denied();
     const token='portal.'+p.ticket;
-    const role=await withTx(async client=>{
+    const destination=await withTx(async client=>{
       const user=await resolveAccount(client,p);
       if(user.role==='student')await bindPortalStudent(client,user.id,await assertPortalStudent(user.id,user.email,true));
+      const target=await resultDestination(user.role,key,client);
       await client.query(`INSERT INTO auth_sessions(token_hash,user_id,expires_at)
         VALUES($1,$2,now()+interval '8 hours')`,[sessionHash(token),user.id]);
-      return user.role;
+      return target;
     });
     const options=cookieOpts(8*3600);
     reply.clearCookie('g2g_test_role',{path:'/',domain:options.domain});
     reply.setCookie('g2g_session',token,{...options,secure:true});
-    return reply.redirect(homeForRole(role));
+    return reply.redirect(destination);
   });
 }

@@ -9,6 +9,7 @@ Keep UI changes separate from grading, transport and persistence changes.
 | Skill totals / pass conditions | `src/domain/gradebook.js`, `result-summary.js` |
 | Published result projection / answer-key visibility | `src/domain/attempt-review.js` |
 | Result loading in browser or local preview | `src/controllers/student-review.js` |
+| Portal review links | `server/src/portal-auth.js` binds the receipt digest to the signed login cookie and opens the existing grading or speaking review route. |
 | Portal Gmail access and published scores | `server/src/student-eligibility.js`, `student-bridge.js`, `student-results.js`. Deploy Portal 1.2.350 first. Student login pins a Portal UUID per Exam account. Existing students must sign in again to bind before results sync. Never relink on Gmail reuse. The two HTTPS origins must reach each other for one-use payload verification. Student login fails closed. Existing approvals last 30 seconds. Transport failures retry every minute. Inspect portal_result_receipts.failure for rejected or invalid entries. Only a changed result revision is sent again after rejection. |
 | Result authorization and database reads | `server/src/actions/attempt-review.js` |
 | Result rendering, tabs and sharing | `src/views/attempt-result.js` |
