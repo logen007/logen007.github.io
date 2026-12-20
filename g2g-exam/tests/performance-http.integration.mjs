@@ -106,6 +106,56 @@ try{
   await query("INSERT INTO users(id,email,role,data) VALUES('session-user','session@example.test','student','{}')");
   const sessionHeaders={cookie:cookie('session-user')};
   const me=async(headers=sessionHeaders)=>(await app.inject({url:'/api/auth/me',headers})).json().user;
+  // Exchange and revocation use an in-process Portal fixture, never the live host.
+  {
+    const original=globalThis.fetch;
+    const identity={scope:'exam',subject:randomUUID(),email:'portal-teacher@example.test',name:'Portal teacher',googleId:null,owner:false};
+    let valid=true,challenge,exchanges=0;
+    globalThis.fetch=async(url,opts)=>{
+      const body=JSON.parse(opts.body);
+      assert.equal(opts.redirect,'error');
+      if(url==='https://portal.g2gcareer.com/api/v1/auth/exam/exchange'){
+        assert.equal(createHash('sha256').update(body.verifier).digest('base64url'),challenge);
+        exchanges++;
+        return Response.json({...identity,ticket:String(exchanges).padStart(43,'a')});
+      }
+      assert.equal(url,'https://portal.g2gcareer.com/api/v1/auth/exam/validate');
+      return Response.json(identity,{status:valid?200:403});
+    };
+    const login=async()=>{
+      const start=await app.inject('/api/auth/portal');
+      challenge=new URL(start.headers.location).searchParams.get('challenge');
+      const proof=start.cookies.find(c=>c.name==='__Host-g2g_exam_pkce');
+      assert.ok(proof.secure&&proof.httpOnly);
+      const url='/api/auth/portal/callback?code='+'c'.repeat(43);
+      assert.equal((await app.inject(url)).statusCode,403);
+      return app.inject({url,cookies:{[proof.name]:proof.value}});
+    };
+    try{
+      const response=await login();
+      assert.equal(response.headers.location,'/teacher');
+      const signed=response.cookies.find(c=>c.name==='g2g_session');
+      assert.ok(signed.secure&&signed.httpOnly);
+      const headers={cookie:'g2g_session='+encodeURIComponent(signed.value)};
+      assert.equal((await me(headers)).role,'teacher');
+      assert.equal((await login()).headers.location,'/teacher');
+      valid=false;assert.equal(await me(headers),null);
+      valid=true;
+      await query('UPDATE users SET active=false WHERE id=$1',['portal:'+identity.subject]);
+      assert.equal((await login()).statusCode,403);
+      await query('DELETE FROM users WHERE id=$1',['portal:'+identity.subject]);
+      identity.email='admin@example.test';
+      assert.equal((await login()).statusCode,403);
+      identity.googleId='123456789';identity.email='linked@example.test';
+      await query("INSERT INTO users(id,email,role,data) VALUES('google:123456789',$1,'student','{}')",[identity.email]);
+      assert.equal((await login()).headers.location,'/student');
+      await query("UPDATE users SET role='master' WHERE id='google:123456789'");
+      assert.equal((await login()).statusCode,403);
+      identity.owner=true;
+      assert.equal((await login()).headers.location,'/adm');
+      await query("DELETE FROM users WHERE id='google:123456789'");
+    }finally{globalThis.fetch=original;}
+  }
   assert.equal(await me({cookie:'g2g_session='+encodeURIComponent(sign('session-user',secret))}),null,'Legacy user-ID cookie fails closed');
   await seedSession('session-user');assert.equal((await me()).id,'session-user');
   assert.equal(await me({cookie:'g2g_session='+encodeURIComponent(sign('b'.repeat(64),secret))}),null,'Unknown validly signed token fails closed');

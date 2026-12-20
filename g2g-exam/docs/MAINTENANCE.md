@@ -53,3 +53,9 @@ real student results. Existing UI rules remain in `docs/UI_STYLE.md`.
   qua upload/chèn ảnh hiện có. Không thêm định dạng ngoài schema editor đang hỗ trợ.
 - Regression: `production-auth.test.mjs`, SQL/HTTP `performance-http.integration.mjs`
   và DOM `knowledge-visual.test.mjs` trong CI; DOM không chứng minh browser rendering.
+
+## Đăng nhập Portal
+
+- `server/src/portal-auth.js` nhận mã một lần qua trình duyệt và đổi mã trực tiếp với Portal bằng PKCE. Cookie ký của Exam có thời hạn tối đa 8 giờ. Mỗi lần xác thực phiên này cần cả phiên SQL Exam và quyền hiện tại trên Portal. Đăng nhập Google độc lập.
+- Khớp Google theo subject đã xác minh và email. Tài khoản cũ giữ vai trò, master cần là chủ Portal. Chặn tài khoản bị khóa hoặc trùng email chưa xác minh. Khi chưa có, tạo giáo viên theo ID nhân sự Portal. Không tự nâng quyền tài khoản học viên.
+- Kiểm thử trong `tests/performance-http.integration.mjs` với Portal giả. Khi cần dừng, trả liên kết Portal về trang chủ Exam và tắt endpoint cấp mã trước khi rollback Exam.

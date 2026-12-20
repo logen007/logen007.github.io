@@ -1,3 +1,4 @@
+import {validatePortalSession} from './portal-auth.js';
 import crypto from 'node:crypto';
 import {OAuth2Client} from 'google-auth-library';
 import {query,withTx,getSettings,appError,now} from './db.js';
@@ -11,15 +12,17 @@ const secure=process.env.NODE_ENV==='production';
 const oauth=()=>new OAuth2Client(process.env.GOOGLE_CLIENT_ID,process.env.GOOGLE_CLIENT_SECRET,REDIRECT_URI);
 
 const SESSION_SECONDS=60*60*24*30;
-const sessionHash=token=>crypto.createHash('sha256').update(token).digest('hex');
-function sessionToken(request){const signed=request.unsignCookie(request.cookies.g2g_session||'');return signed.valid&&/^[a-f0-9]{64}$/.test(signed.value||'')?signed.value:null;}
-function cookieOpts(maxAge=SESSION_SECONDS){return {path:'/',httpOnly:true,sameSite:'lax',secure,signed:true,maxAge,domain:COOKIE_DOMAIN};}
+export const sessionHash=token=>crypto.createHash('sha256').update(token).digest('hex');
+function sessionToken(request){const signed=request.unsignCookie(request.cookies.g2g_session||'');return signed.valid&&/^(?:[a-f0-9]{64}|portal\.[A-Za-z0-9_-]{43})$/.test(signed.value||'')?signed.value:null;}
+export function cookieOpts(maxAge=SESSION_SECONDS){return {path:'/',httpOnly:true,sameSite:'lax',secure,signed:true,maxAge,domain:COOKIE_DOMAIN};}
 function teacherEmailSet(settings){return new Set((settings?.auth?.teacherEmails||[]).map(normalizeEmail).filter(Boolean));}
 export async function userById(id){const r=await query(`SELECT id,email,role,active,data FROM users WHERE id=$1`,[id]);if(!r.rowCount)return null;const x=r.rows[0];return {...(x.data||{}),id:x.id,email:x.email,role:x.role,active:x.active};}
 async function sessionUser(request){
   const token=sessionToken(request);if(!token)return null;
   const result=await query(`SELECT u.id,u.email,u.role,u.active,u.data FROM auth_sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.expires_at>now() AND u.active=true`,[sessionHash(token)]);
-  if(!result.rowCount)return null;const x=result.rows[0];return {...(x.data||{}),id:x.id,email:x.email,role:x.role,active:x.active};
+  if(!result.rowCount)return null;const x=result.rows[0];
+  if(token.startsWith('portal.')&&!await validatePortalSession(token,x))return null;
+  return {...(x.data||{}),id:x.id,email:x.email,role:x.role,active:x.active};
 }
 export async function currentUser(request){
   const user=await sessionUser(request);if(!user)return null;
