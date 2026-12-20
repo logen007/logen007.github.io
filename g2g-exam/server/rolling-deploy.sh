@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Dedicated Exam vhost, two loopback ports. Never run compose down or recreate postgres.
-set -euo pipefail
+set -Eeuo pipefail
 umask 077
 root=${G2G_REPO:-/opt/g2g-source}
 config=${G2G_COMPOSE_FILE:?Set the absolute path to Exam compose.json}
@@ -54,6 +54,7 @@ if docker container inspect "$name" >/dev/null 2>&1; then
   [[ $(docker inspect -f '{{.State.Running}}' "$name") == false ]]
   docker rm "$name"
 fi
+previous=$(curl -fsS --max-time 5 "http://127.0.0.1:$port/api/version" | python3 -c 'import json,sys;print(json.load(sys.stdin)["version"])')
 candidate=''
 switched=0
 rollback(){
@@ -61,12 +62,14 @@ rollback(){
   set +e
   echo "Deployment failed; restoring $old"
   docker update --restart unless-stopped "$old" >/dev/null
-  docker start "$old" >/dev/null
+  docker start "$old" >/dev/null || exit 2
   if (( switched )); then
-    for i in {1..30}; do curl -fsS --max-time 2 "http://127.0.0.1:$port/api/health" >/dev/null && break; sleep 1; done
+    for i in {1..30}; do healthy "$port" "$previous" 2>/dev/null && break; sleep 1; done
+    healthy "$port" "$previous" || exit 2
     cp -p "$state/before.nginx" "$site" && nginx -t && systemctl reload nginx || exit 2
   fi
   if [[ -n $candidate ]]; then docker stop -t 30 "$candidate" >/dev/null; fi
+  echo "Restored $previous on $port"
   exit 1
 }
 trap rollback ERR INT TERM
@@ -75,7 +78,7 @@ printf 'services:\n  app:\n    image: "%s"\n' "$image" |
   compose -f - run -d --no-deps --pull never --name "$name" -e EXAM_WAIT_FOR_ACTIVATION=1 -p "127.0.0.1:$next:8080" app
 candidate=$name
 for i in {1..40}; do healthy "$next" "$version" 2>/dev/null && break; sleep 1; done
-healthy "$next" "$version"
+healthy "$next" "$version" || rollback
 docker exec "$name" node /app/scripts/verify-release.mjs http://127.0.0.1:8080 "$version"
 docker update --restart unless-stopped "$name" >/dev/null
 switched=1
@@ -87,13 +90,13 @@ verify_edge(){
     python3 -c 'import json,sys;sys.exit(json.load(sys.stdin)["version"]!=sys.argv[1])' "$version"
 }
 sleep 2
-verify_edge
-healthy "$next" "$version"
+verify_edge || rollback
+healthy "$next" "$version" || rollback
 docker stop -t 45 "$old" >/dev/null
 docker exec "$name" touch /tmp/exam-active
 sleep 2
 docker exec "$name" test -f /tmp/exam-ready
-healthy "$next" "$version"
+healthy "$next" "$version" || rollback
 verify_edge
 printf '%s\n' "$target" > "$state/deployed-sha.tmp"
 mv "$state/deployed-sha.tmp" "$state/deployed-sha"
