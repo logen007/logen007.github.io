@@ -383,3 +383,8 @@ CREATE TABLE IF NOT EXISTS portal_result_receipts (
 );
 ALTER TABLE portal_result_receipts ADD COLUMN IF NOT EXISTS failure text;
 UPDATE portal_result_receipts SET failure='rejected',retry_at=NULL WHERE retry_at IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS portal_student_links (
+  user_id text PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  student_id uuid NOT NULL
+);

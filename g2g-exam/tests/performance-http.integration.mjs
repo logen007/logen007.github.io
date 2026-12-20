@@ -59,7 +59,7 @@ globalThis.__testFastify=options=>{
   return app;
 };
 const hook=registerHooks({resolve(specifier,context,next){
-  if(specifier==='./student-eligibility.js')return {shortCircuit:true,url:'data:text/javascript,export async function assertPortalStudent(){}'};
+  if(specifier==='./student-eligibility.js')return {shortCircuit:true,url:'data:text/javascript,export async function assertPortalStudent(){} export async function bindPortalStudent(){}'};
   if(specifier.endsWith('/db.js')||specifier==='./db.js'||specifier==='../db.js')return {shortCircuit:true,url:'data:text/javascript,export const {query,withTx,getSettings,getDataRevision,audit,initDb,now,uid,appError}=globalThis.__httpDb; export const pool={query,end:async()=>{},connect:async()=>({query:(sql,args)=>sql==="SELECT pg_advisory_xact_lock(182733,2)"?Promise.resolve({rows:[]}):query(sql,args),release(){}})};'};
   if(specifier==='fastify')return {shortCircuit:true,url:'data:text/javascript,export default globalThis.__testFastify;'};
   if(specifier==='nodemailer')return {shortCircuit:true,url:'data:text/javascript,export default {createTransport(){throw Error("External mail forbidden")}};'};
@@ -107,7 +107,9 @@ try{
     const {syncResults,resultEntry}=await import('../server/src/student-results.js');
     const {digest}=await import('../server/src/student-bridge.js');
     const original=globalThis.fetch,received=[];
-    let offline=true;
+    const {bindPortalStudent,assertPortalStudent}=await import('../server/src/student-eligibility.js');
+    const id=randomUUID();
+    let offline=true,studentId=id;
     globalThis.fetch=async(url,opts)=>{
       assert.equal(url,'https://portal.g2gcareer.com/api/v1/exam-students/sync');
       const {code,payload}=JSON.parse(opts.body);
@@ -115,6 +117,7 @@ try{
       assert.equal(await verify(digest('changed')),false);
       assert.equal(await verify(digest(payload)),true);
       assert.equal(await verify(digest(payload)),false);
+      if(!JSON.parse(payload)[0].result)return Response.json({accepted:[true],studentId});
       if(offline){offline=false;throw Error('offline');}
       received.push(...JSON.parse(payload));
       return Response.json({accepted:[received.length>1]});
@@ -122,12 +125,20 @@ try{
     try{
       await query("UPDATE users SET email='fixture@gmail.com' WHERE id='s1'");
       await query("INSERT INTO attempts(id,student_id,exam_id,status,attempt_no,public_data) VALUES('grade','s1','e','published',2,$1)",[JSON.stringify({examTitle:'Fixture',totalScore:0,answers:{private:true}})]);
+      assert.equal(await syncResults(),0);
+      await bindPortalStudent({query},'s1',await assertPortalStudent('s1','fixture@gmail.com',true));
+      studentId=randomUUID();
+      await assert.rejects(assertPortalStudent('s1','fixture@gmail.com',true),{statusCode:403});
+      await assert.rejects(bindPortalStudent({query},'s1',studentId),{statusCode:403});
+      await query("UPDATE users SET email='changed@gmail.com' WHERE id='s1'");
       await assert.rejects(syncResults(),/offline/);
       const receipt=async()=> (await query("SELECT failure,retry_at FROM portal_result_receipts WHERE source_key='attempt:grade'")).rows[0];
       assert.equal(await receipt(),undefined);
       assert.equal(await syncResults(),1);
       assert.deepEqual(await receipt(),{failure:'rejected',retry_at:null});
       assert.equal(await syncResults(),0);
+      assert.equal(received[0].studentId,id);
+      assert.ok(!('email' in received[0]));
       assert.match(received[0].result.content,/Tổng điểm 0/);
       assert.ok(!JSON.stringify(received).includes('private'));
       await query("UPDATE attempts SET public_data=jsonb_set(public_data,'{totalScore}','9'),updated_at=updated_at+interval '1 second' WHERE id='grade'");
@@ -135,7 +146,7 @@ try{
       assert.deepEqual(await receipt(),{failure:null,retry_at:null});
       assert.equal(received[0].result.id,received[1].result.id);
       assert.match(received[1].result.content,/Tổng điểm 9/);
-      assert.match(resultEntry({email:'fixture@gmail.com',key:'oral',oral:8,maximum:10,updated_at:new Date()}).result.content,/8\/10/);
+      assert.match(resultEntry({portal_id:id,key:'oral',oral:8,maximum:10,updated_at:new Date()}).result.content,/8\/10/);
       await query("DELETE FROM attempts WHERE id='grade'");
       await query("UPDATE users SET email='s1@example.test' WHERE id='s1'");
     }finally{globalThis.fetch=original;}
