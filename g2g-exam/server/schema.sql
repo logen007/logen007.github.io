@@ -381,3 +381,5 @@ CREATE TABLE IF NOT EXISTS portal_result_receipts (
   revision bigint NOT NULL,
   retry_at timestamptz
 );
+ALTER TABLE portal_result_receipts ADD COLUMN IF NOT EXISTS failure text;
+UPDATE portal_result_receipts SET failure='rejected',retry_at=NULL WHERE retry_at IS NOT NULL;

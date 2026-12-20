@@ -1,7 +1,7 @@
 import {query} from './db.js';
 import {digest,gmail,validGmail,sendStudents} from './student-bridge.js';
 
-// Scan only published revisions. Unmatched profiles retry later without blocking newer grades.
+// Scan only published revisions. Only transport failures retry the same revision.
 const pending=`WITH grades AS (
   SELECT 'attempt:'||a.id AS key,a.student_id,a.updated_at,a.attempt_no,
     a.public_data->>'examTitle' AS title,a.public_data AS marks
@@ -22,8 +22,8 @@ SELECT e.key,e.email,e.version::text,e.attempt_no,e.title,e.updated_at,
   e.marks->>'result' AS outcome,e.marks->'sectionScores' AS sections,e.marks->'manualScores' AS manual,
   e.marks->'oralScore' AS speaking
 FROM eligible e LEFT JOIN portal_result_receipts r ON r.source_key=e.key
-WHERE r.revision IS DISTINCT FROM e.version OR r.retry_at<=now()
-ORDER BY r.retry_at NULLS FIRST,e.updated_at,e.key LIMIT 25`;
+WHERE r.revision IS DISTINCT FROM e.version
+ORDER BY e.updated_at,e.key LIMIT 25`;
 
 const labels={reading:'Đọc',writing:'Viết',listening:'Nghe',speaking:'Nói'};
 export function resultEntry(row){
@@ -53,10 +53,10 @@ export async function syncResults(){
   const accepted=batch.length?await sendStudents(batch):[];
   for(const [i,row] of rows.entries()){
     const ok=entries[i]&&accepted.shift();
-    await query(`INSERT INTO portal_result_receipts(source_key,revision,retry_at)
-      VALUES($1,$2,CASE WHEN $3::boolean THEN NULL ELSE now()+interval '15 minutes' END)
-      ON CONFLICT(source_key) DO UPDATE SET revision=excluded.revision,retry_at=excluded.retry_at
-      WHERE portal_result_receipts.revision<=excluded.revision`,[row.key,row.version,Boolean(ok)]);
+    await query(`INSERT INTO portal_result_receipts(source_key,revision,failure,retry_at)
+      VALUES($1,$2,$3,NULL)
+      ON CONFLICT(source_key) DO UPDATE SET revision=excluded.revision,failure=excluded.failure,retry_at=NULL
+      WHERE portal_result_receipts.revision<=excluded.revision`,[row.key,row.version,ok?null:(entries[i]?'rejected':'invalid_entry')]);
   }
   return rows.length;
 }

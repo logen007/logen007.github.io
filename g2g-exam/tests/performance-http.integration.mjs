@@ -107,6 +107,7 @@ try{
     const {syncResults,resultEntry}=await import('../server/src/student-results.js');
     const {digest}=await import('../server/src/student-bridge.js');
     const original=globalThis.fetch,received=[];
+    let offline=true;
     globalThis.fetch=async(url,opts)=>{
       assert.equal(url,'https://portal.g2gcareer.com/api/v1/exam-students/sync');
       const {code,payload}=JSON.parse(opts.body);
@@ -114,18 +115,24 @@ try{
       assert.equal(await verify(digest('changed')),false);
       assert.equal(await verify(digest(payload)),true);
       assert.equal(await verify(digest(payload)),false);
+      if(offline){offline=false;throw Error('offline');}
       received.push(...JSON.parse(payload));
-      return Response.json({accepted:[true]});
+      return Response.json({accepted:[received.length>1]});
     };
     try{
       await query("UPDATE users SET email='fixture@gmail.com' WHERE id='s1'");
       await query("INSERT INTO attempts(id,student_id,exam_id,status,attempt_no,public_data) VALUES('grade','s1','e','published',2,$1)",[JSON.stringify({examTitle:'Fixture',totalScore:0,answers:{private:true}})]);
+      await assert.rejects(syncResults(),/offline/);
+      const receipt=async()=> (await query("SELECT failure,retry_at FROM portal_result_receipts WHERE source_key='attempt:grade'")).rows[0];
+      assert.equal(await receipt(),undefined);
       assert.equal(await syncResults(),1);
+      assert.deepEqual(await receipt(),{failure:'rejected',retry_at:null});
       assert.equal(await syncResults(),0);
       assert.match(received[0].result.content,/Tổng điểm 0/);
       assert.ok(!JSON.stringify(received).includes('private'));
       await query("UPDATE attempts SET public_data=jsonb_set(public_data,'{totalScore}','9'),updated_at=updated_at+interval '1 second' WHERE id='grade'");
       assert.equal(await syncResults(),1);
+      assert.deepEqual(await receipt(),{failure:null,retry_at:null});
       assert.equal(received[0].result.id,received[1].result.id);
       assert.match(received[1].result.content,/Tổng điểm 9/);
       assert.match(resultEntry({email:'fixture@gmail.com',key:'oral',oral:8,maximum:10,updated_at:new Date()}).result.content,/8\/10/);
